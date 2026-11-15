@@ -16,28 +16,18 @@ CLASSES = ["Baixo", "Médio", "Alto"]
 CORES = {"Baixo": "#2e9e5b", "Médio": "#e0a21b", "Alto": "#d64545"}
 AQUI = Path(__file__).resolve().parent
 
-
 def limpar_infinitos(X):
-    """Função usada dentro do pipeline salvo (FunctionTransformer) no notebook.
-
-    O joblib guarda apenas a referência `__main__.limpar_infinitos`; por isso ela precisa
-    existir aqui, no escopo do app, para o modelo carregar.
-    """
     if hasattr(X, "replace"):
         return X.replace([np.inf, -np.inf], np.nan)
     return np.where(np.isinf(X), np.nan, X)
-
 
 def slug(texto):
     t = unicodedata.normalize("NFKD", str(texto).lower())
     t = "".join(c for c in t if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "_", t).strip("_")
 
-
-# ------------------------------------------------------------------ carregamento
 @st.cache_resource(show_spinner=False)
 def carregar_modelos():
-    """Carrega os .joblib de modelos/ ou models/ (ao lado do app ou na pasta acima)."""
     modelos, erros = {}, []
     for base in dict.fromkeys([AQUI, AQUI.parent]):
         for pasta in ["modelos", "models"]:
@@ -47,15 +37,13 @@ def carregar_modelos():
                     if not isinstance(m, dict) or "pipeline" not in m or "indicador_alvo" not in m:
                         raise ValueError("formato de metadados inesperado")
                     modelos.setdefault(m["indicador_alvo"], m)
-                except Exception as erro:  # versão do scikit-learn diferente, arquivo corrompido...
+                except Exception as erro:
                     erros.append(f"{arq.name}: {erro}")
     return modelos, erros
-
 
 @st.cache_data(show_spinner=False)
 def ler_painel(caminho):
     return pd.read_csv(caminho)
-
 
 def achar_painel(alvo):
     nome = f"painel_uf_ano_{slug(alvo)}.csv"
@@ -65,9 +53,7 @@ def achar_painel(alvo):
             return pasta / nome
     return None
 
-
 def preparar_painel(df):
-    """Marca as linhas utilizáveis: com histórico (lag1 e lag2) para o modelo ter sentido."""
     df = df.copy()
     df["uf"] = df["uf"].astype(str).str.strip().str.upper()
     df["ano"] = pd.to_numeric(df["ano"], errors="coerce").astype("Int64")
@@ -78,18 +64,13 @@ def preparar_painel(df):
     df["alvo_reportado"] = tem("taxa_alvo_100k")
     return df
 
-
-# ------------------------------------------------------------------ metadados (novo e antigo)
 def anos_treino_modelo(m):
     return m.get("anos_treino_final") or m.get("anos_treino") or []
-
 
 def anos_teste_modelo(m):
     return m.get("anos_teste_avaliacao") or m.get("anos_teste") or []
 
-
 def limites_modelo(m):
-    """(tercil_1, tercil_2) ou None (modo relativo: tercis calculados dentro de cada ano)."""
     lim = m.get("limites_risco_modelo_final")
     if isinstance(lim, dict) and "tercil_1" in lim:
         return float(lim["tercil_1"]), float(lim["tercil_2"])
@@ -97,25 +78,21 @@ def limites_modelo(m):
         return float(m["tercil_1"]), float(m["tercil_2"])
     return None
 
-
 def classe_por_taxa(taxa, lim):
     if lim is None or pd.isna(taxa):
         return None
     return "Baixo" if taxa <= lim[0] * (1 + 1e-9) + 1e-9 else ("Médio" if taxa <= lim[1] * (1 + 1e-9) + 1e-9 else "Alto")
 
-
 def classe_ano_anterior(df, lim):
-    """Baseline de persistência: classe que a UF teria com a taxa do ano anterior."""
     if "taxa_alvo_100k_lag1" not in df.columns:
         return pd.Series(np.nan, index=df.index, dtype="object")
     if lim is not None:
         return df["taxa_alvo_100k_lag1"].map(lambda t: classe_por_taxa(t, lim))
-    # modo relativo: posição entre as UFs presentes
+
     r = df["taxa_alvo_100k_lag1"].rank(method="first")
     if r.notna().sum() < 3:
         return pd.Series(np.nan, index=df.index, dtype="object")
     return pd.qcut(r, 3, labels=CLASSES).astype("object")
-
 
 def rotulos_atributos(m):
     alvo = m["indicador_alvo"]
@@ -126,7 +103,7 @@ def rotulos_atributos(m):
         "variacao_pct_alvo": "Variação % da taxa do alvo (ano anterior vs. dois anos antes)",
         "taxa_total_outros_100k": "Soma das taxas dos outros indicadores, no ano (por 100 mil)",
         "taxa_total_outros_100k_lag1": "Soma das taxas dos outros indicadores, ano anterior (por 100 mil)",
-        # modelos antigos
+
         "total_geral": "Total de ocorrências no ano (exceto o alvo)",
         "taxa_total_100k": "Taxa total de ocorrências, exceto o alvo (por 100 mil)",
     }
@@ -140,11 +117,9 @@ def rotulos_atributos(m):
             r[a] = a
     return r
 
-
 ATRIBUTOS_PRINCIPAIS = ["populacao", "taxa_alvo_100k_lag1", "variacao_pct_alvo",
                         "taxa_total_outros_100k", "taxa_total_outros_100k_lag1",
                         "total_geral", "taxa_total_100k"]
-
 
 def prever(df, m):
     atributos = m["atributos"]
@@ -160,8 +135,6 @@ def prever(df, m):
     proba = pd.DataFrame(pipe.predict_proba(X), columns=pipe.classes_, index=df.index)
     return pred, proba.reindex(columns=CLASSES)
 
-
-# ------------------------------------------------------------------ componentes visuais
 def cartao_risco(classe, titulo):
     cor = CORES[classe]
     st.markdown(
@@ -171,7 +144,6 @@ def cartao_risco(classe, titulo):
         unsafe_allow_html=True,
     )
 
-
 def barras_probabilidade(proba_linha):
     cols = st.columns(3)
     for col, c in zip(cols, CLASSES):
@@ -179,8 +151,6 @@ def barras_probabilidade(proba_linha):
         col.metric(c, f"{p:.0%}")
         col.progress(min(max(p, 0.0), 1.0))
 
-
-# ------------------------------------------------------------------ início
 modelos, erros_carga = carregar_modelos()
 
 if not modelos:
@@ -201,7 +171,6 @@ cenario = meta.get("cenario", {})
 modo_risco = cenario.get("modo_risco", "absoluto" if lim else "relativo")
 tipo_atributos = cenario.get("atributos", "mesmo_ano")
 
-# Painel (opcional): do repositório ou enviado pelo usuário
 caminho_painel = achar_painel(alvo)
 with st.sidebar:
     st.header("Sobre o modelo")
@@ -221,16 +190,12 @@ with st.sidebar:
     if versao_modelo and versao_modelo.split(".")[:2] != sklearn.__version__.split(".")[:2]:
         st.warning(f"Modelo treinado com scikit-learn {versao_modelo}; este ambiente usa "
                    f"{sklearn.__version__}. Se der erro, fixe a mesma versão no requirements.txt.")
-    arq_painel = st.file_uploader("Painel UF×ano (opcional)", type="csv",
-                                  help=f"resultados/painel_uf_ano_{slug(alvo)}.csv, exportado na Sprint 2.")
     st.caption("Protótipo acadêmico (UFFS). A classe de risco vem de tercis da série histórica; "
                "não é critério oficial e não estabelece causalidade. Dados: Sinesp VDE e IBGE/SIDRA.")
 
 painel = None
 try:
-    if arq_painel is not None:
-        painel = pd.read_csv(arq_painel)
-    elif caminho_painel is not None:
+    if caminho_painel is not None:
         painel = ler_painel(str(caminho_painel))
     if painel is not None:
         if not {"ano", "uf"} <= set(painel.columns):
@@ -251,57 +216,8 @@ else:
 for e in erros_carga:
     st.sidebar.warning(f"Modelo ignorado — {e}")
 
-aba_pan, aba_sim, aba_lote = st.tabs(
-    ["Panorama do ano", "Simulador", "Lote (CSV)"]
-)
-
-# ------------------------------------------------------------------ 1. Panorama
-with aba_pan:
-    if painel is None:
-        st.info("Para ver o panorama de todas as UFs, coloque o painel exportado na Sprint 2 em "
-                f"`resultados/painel_uf_ano_{slug(alvo)}.csv` ou envie-o pela barra lateral.")
-    else:
-        anos_ok = sorted(painel.loc[painel["historico_ok"], "ano"].unique().tolist())
-        if not anos_ok:
-            st.warning("O painel não tem anos com histórico suficiente (lag1 e lag2).")
-        else:
-            ano = st.selectbox("Ano", anos_ok, index=len(anos_ok) - 1, key="pan_ano")
-            d = painel[(painel["ano"] == ano) & painel["historico_ok"]].copy()
-            pred, proba = prever(d, meta)
-            d["Risco estimado"] = pred
-            d["Classe do ano anterior"] = classe_ano_anterior(d, lim)
-            if lim:
-                d["Classe observada"] = d["taxa_alvo_100k"].map(lambda t: classe_por_taxa(t, lim))
-            tab = pd.concat([d[["uf"]], proba.round(2).add_prefix("P(") .add_suffix(")")], axis=1)
-            tab["Taxa observada"] = d["taxa_alvo_100k"].round(2)
-            if lim:
-                tab["Classe observada"] = d["Classe observada"]
-            tab["Risco estimado"] = d["Risco estimado"]
-            tab["Classe do ano anterior"] = d["Classe do ano anterior"]
-            if lim:
-                tab.loc[~d["alvo_reportado"], "Classe observada"] = "não reportado"
-            tab = tab.sort_values("Taxa observada", ascending=False, na_position="last").rename(columns={"uf": "UF"})
-
-            c1, c2 = st.columns([1, 2])
-            with c1:
-                st.subheader(f"UFs por risco estimado — {ano}")
-                st.bar_chart(pd.Series(pred).value_counts().reindex(CLASSES).fillna(0))
-            with c2:
-                st.subheader("Detalhe por UF")
-                st.dataframe(tab, hide_index=True)
-
-            n_nr = int((~d["alvo_reportado"]).sum())
-            if n_nr:
-                st.warning(f"{n_nr} UF(s) não reportaram {alvo} em {ano}: " +
-                           ", ".join(sorted(d.loc[~d["alvo_reportado"], "uf"])) +
-                           ". Elas ficam sem taxa observada.")
-            st.caption("Atenção: o modelo final foi treinado com todos os anos do painel, então a "
-                       "comparação com a classe observada **não** mede o desempenho. "
-                       "'Classe do ano anterior' é a referência simples de repetir "
-                       "a classe do ano anterior.")
-
-# ------------------------------------------------------------------ 2. Simulador
-with aba_sim:
+with st.container():
+    st.subheader("Simulador")
     fontes = ["Partir de uma UF/ano do painel", "Preencher manualmente"] if painel is not None \
         else ["Preencher manualmente"]
     fonte = st.radio("Ponto de partida", fontes, horizontal=True)
@@ -388,51 +304,3 @@ with aba_sim:
                 hist["Limite Médio/Alto"] = lim[1]
             st.subheader(f"Histórico de {valores['uf']}")
             st.line_chart(hist)
-
-# ------------------------------------------------------------------ 3. Lote
-with aba_lote:
-    st.write("Envie um CSV com uma linha por UF/ano. Colunas ausentes são tratadas como vazias "
-             "(imputadas pela mediana do treino). Valores em **taxa por 100 mil habitantes**.")
-    if painel is not None:
-        ultimo = painel[painel["historico_ok"]]["ano"].max()
-        exemplo = painel[(painel["ano"] == ultimo) & painel["historico_ok"]].reindex(columns=["uf", "ano"] + [a for a in atributos if a != "uf"]).head(3)
-    else:
-        # sem painel: modelo com 2 linhas de exemplo (campos em branco = mediana do treino)
-        colunas_ex = ["uf", "ano"] + [a for a in atributos if a != "uf"]
-        exemplo = pd.DataFrame([{c: None for c in colunas_ex} for _ in range(2)], columns=colunas_ex)
-        exemplo["uf"] = ["SC", "RS"]
-        exemplo["ano"] = [2021, 2021]
-        for c, v in (("populacao", [7_600_000, 11_400_000]), ("taxa_alvo_100k_lag1", [20.0, 60.0]),
-                     ("variacao_pct_alvo", [0.0, 10.0])):
-            if c in exemplo.columns:
-                exemplo[c] = v
-    st.download_button("Baixar modelo de CSV", exemplo.to_csv(index=False).encode("utf-8-sig"),
-                       "modelo_entrada.csv", "text/csv")
-    arq = st.file_uploader("CSV de entrada", type="csv", key="lote")
-    if arq is not None:
-        try:
-            entrada = pd.read_csv(arq)
-        except Exception as erro:
-            st.error(f"Não foi possível ler o CSV: {erro}")
-            entrada = None
-        if entrada is not None and entrada.empty:
-            st.error("O CSV não tem nenhuma linha de dados (só o cabeçalho). "
-                     "Preencha pelo menos uma linha e envie novamente.")
-        elif entrada is not None:
-            if "uf" in atributos and "uf" not in entrada.columns:
-                st.error("O CSV precisa ter a coluna `uf`.")
-            else:
-                faltam = [a for a in atributos if a not in entrada.columns]
-                if faltam:
-                    st.warning("Colunas ausentes (serão imputadas): " + ", ".join(faltam))
-                if len(faltam) == len(atributos):
-                    st.error("Nenhuma coluna de atributos reconhecida. Use o modelo de CSV.")
-                else:
-                    pred, proba = prever(entrada, meta)
-                    saida = entrada.copy()
-                    saida["risco_previsto"] = pred
-                    saida = pd.concat([saida, proba.round(3).add_prefix("prob_")], axis=1)
-                    st.dataframe(saida)
-                    st.bar_chart(saida["risco_previsto"].value_counts().reindex(CLASSES).fillna(0))
-                    st.download_button("Baixar resultados", saida.to_csv(index=False).encode("utf-8-sig"),
-                                       "predicoes_risco.csv", "text/csv")
